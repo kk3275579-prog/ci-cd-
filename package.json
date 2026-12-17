@@ -1,0 +1,9 @@
+{
+  "name": "pipeline-web-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sample web app for a Jenkins, Docker, and GitHub CI/CD pipeline",
+  "main": "src/server.js",
+  "scripts": { "start": "node src/server.js" },
+  "engines": { "node": ">=20" }
+}
