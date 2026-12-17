@@ -1,13 +1,7 @@
 pipeline {
   agent any
 
-  environment {
-    DOCKERHUB_USERNAME = credentials('dockerhub-username')
-    DEPLOY_HOST = credentials('deploy-host')
-  }
-
   options {
-    skipDefaultCheckout(true)
     timestamps()
     disableConcurrentBuilds()
     buildDiscarder(logRotator(numToKeepStr: '20'))
@@ -18,47 +12,32 @@ pipeline {
       steps { checkout scm }
     }
 
-    stage('Check deployment settings') {
+    stage('Build Docker image') {
+      steps {
+        sh 'docker build --pull -t pipeline-web-app:$BUILD_NUMBER -t pipeline-web-app:latest .'
+      }
+    }
+
+    stage('Deploy on main') {
       when { branch 'main' }
       steps {
         sh '''
-          test -n "$DOCKERHUB_USERNAME" || { echo 'Create the dockerhub-username Jenkins credential.'; exit 1; }
-          test -n "$DEPLOY_HOST" || { echo 'Create the deploy-host Jenkins credential.'; exit 1; }
+          docker rm -f pipeline-web-app >/dev/null 2>&1 || true
+          docker run -d --restart unless-stopped --name pipeline-web-app -p 3001:3000 pipeline-web-app:$BUILD_NUMBER
         '''
       }
     }
 
-    stage('Build image') {
-      steps {
-        sh 'docker build --pull -t docker.io/$DOCKERHUB_USERNAME/pipeline-web-app:$BUILD_NUMBER -t docker.io/$DOCKERHUB_USERNAME/pipeline-web-app:latest .'
-      }
-    }
-
-    stage('Publish image') {
+    stage('Check deployment') {
       when { branch 'main' }
       steps {
-        withCredentials([usernamePassword(credentialsId: 'dockerhub-creds', usernameVariable: 'DH_USER', passwordVariable: 'DH_TOKEN')]) {
-          sh '''
-            set +x
-            printf '%s' "$DH_TOKEN" | docker login --username "$DH_USER" --password-stdin
-            docker push "docker.io/$DOCKERHUB_USERNAME/pipeline-web-app:$BUILD_NUMBER"
-            docker push "docker.io/$DOCKERHUB_USERNAME/pipeline-web-app:latest"
-            docker logout
-          '''
-        }
-      }
-    }
-
-    stage('Deploy') {
-      when { branch 'main' }
-      steps {
-        withCredentials([sshUserPrivateKey(credentialsId: 'deploy-ssh-key', keyFileVariable: 'SSH_KEY', usernameVariable: 'SSH_USER')]) {
-          sh '''
-            set -eu
-            ssh -i "$SSH_KEY" -o StrictHostKeyChecking=yes "$SSH_USER@$DEPLOY_HOST" \
-              "docker pull docker.io/$DOCKERHUB_USERNAME/pipeline-web-app:$BUILD_NUMBER && (docker rm -f pipeline-web-app >/dev/null 2>&1 || true) && docker run -d --restart unless-stopped --name pipeline-web-app -p 80:3000 docker.io/$DOCKERHUB_USERNAME/pipeline-web-app:$BUILD_NUMBER"
-          '''
-        }
+        sh '''
+          for attempt in $(seq 1 20); do
+            if curl -fsS http://docker:3001/health; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+        '''
       }
     }
   }
