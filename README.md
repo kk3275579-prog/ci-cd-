@@ -1,47 +1,49 @@
 # Automated CI/CD Pipeline for a Web Application
 
-A minimal end-to-end example using GitHub, Jenkins, Docker, and a small Node.js web app. A push or pull request triggers checkout and a Docker image build. A push to `main` also publishes versioned and `latest` images to Docker Hub, then updates a Linux Docker host over SSH.
+A small Node.js web app demonstrating a GitHub, Jenkins, and Docker workflow. Jenkins reads the `Jenkinsfile` from the public GitHub repository, builds a Docker image, and deploys the `main` branch locally as a container.
 
-## Project layout
+## Project files
 
-    src/server.js       Web app and /health endpoint
-    Dockerfile          Container image definition
-    Jenkinsfile         CI/CD stages
+- `src/server.js` serves the web page and `/health` endpoint.
+- `Dockerfile` packages the web app into a container image.
+- `Jenkinsfile` checks out the repository, builds the image, deploys `main`, and checks the health endpoint.
+- `Dockerfile.jenkins` adds the Docker CLI and pipeline plugins to the official Jenkins image.
+- `compose.yaml` starts Jenkins and an isolated Docker-in-Docker engine for this local demo.
 
-## Run locally
+## Run the web app directly
 
-Requires Node.js 20 or newer and Docker.
+Requires Node.js 20 or newer.
 
-    npm start
+    npm.cmd start
 
-Visit http://localhost:3000 and http://localhost:3000/health.
+Open `http://localhost:3000`. The health endpoint is `http://localhost:3000/health`.
 
-To build and run the container:
+## Run Jenkins locally with Docker
 
-    docker build -t pipeline-web-app .
-    docker run --rm -p 3000:3000 pipeline-web-app
+Start Docker Desktop first, then in VS Code's PowerShell terminal run:
 
-## Jenkins setup
+    docker compose up -d --build
 
-1. Use a recent Jenkins LTS with the GitHub Branch Source, Pipeline, Credentials Binding, and SSH credential support. Create a **Multibranch Pipeline** job pointed at this GitHub repository and enable branch discovery. The Jenkins agent needs Git and Docker CLI access to a Docker daemon.
-2. Configure the GitHub Branch Source webhook integration (or GitHub webhook) to notify Jenkins at `https://JENKINS_URL/github-webhook/`. Use HTTPS and your normal Jenkins authentication controls.
-3. Add these Jenkins credentials:
-   - `dockerhub-creds`: Docker Hub username and an access token with permission to push to the target repository.
-   - `dockerhub-username`: Secret text credential containing the Docker Hub account name that owns `pipeline-web-app`.
-   - `deploy-host`: Secret text credential containing the deployment host's DNS name or IP address.
-   - `deploy-ssh-key`: SSH private key for an account on the deployment host. Pin the host key in the Jenkins agent's `known_hosts` so strict host checking succeeds.
-4. On the deployment host, install Docker and allow the deployment account to run Docker commands. Permit inbound TCP port 80, or change the published port in the Jenkinsfile.
+The first startup downloads and builds the Jenkins image and may take several minutes. Open `http://localhost:8080` and unlock Jenkins with:
 
-For a private Docker Hub repository, configure the deployment host to authenticate to Docker Hub before running the job. Do not put tokens, private keys, or host credentials in the repository.
+    docker exec jenkins cat /var/jenkins_home/secrets/initialAdminPassword
 
-## Pipeline flow
+Follow Jenkins' setup screen to create your administrator account. The required Git, GitHub Branch Source, Pipeline, and Docker Pipeline plugins are included in the custom image.
 
-    GitHub push or pull request
-              |
-              v
-    Jenkins: checkout -> Docker build
-              |
-              +-- all branches: report build result
-              +-- main: push BUILD_NUMBER and latest tags -> SSH deploy
+## Connect the public GitHub repository
 
-The deploy stage replaces the container named `pipeline-web-app` on the remote host. Adapt the service name, port, image repository, branch name, and deployment strategy for your environment. For production, consider adding health-checked rollout and rollback steps.
+Create a **Multibranch Pipeline** item in Jenkins and add this repository as the GitHub branch source:
+
+    https://github.com/kk3275579-prog/ci-cd-
+
+The repository is public, so Jenkins does not need a GitHub password or token to read it. In the job configuration, enable periodic branch indexing (for example, every minute), then save and run **Scan Multibranch Pipeline Now**. Jenkins will discover `main` and run the `Jenkinsfile`.
+
+For a new commit, Jenkins checks out the code and builds a Docker image. On `main`, it replaces the local `pipeline-web-app` container and checks its health. View the deployed app at `http://localhost:3001`.
+
+## Stop Jenkins
+
+    docker compose down
+
+This stops the containers while retaining the Jenkins configuration volume. Avoid `docker compose down -v` if you want to keep the Jenkins setup.
+
+The Docker-in-Docker service in `compose.yaml` runs privileged so Jenkins can build and start containers. This configuration is intended for a local class demo, with its web ports bound to this computer only.
